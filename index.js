@@ -17,8 +17,19 @@ const PORT = process.env.PORT || 5000;
 // MIDDLEWARE
 // ======================================
 
+const allowedOrigins = [
+    "http://localhost:3000",
+    process.env.CLIENT_URL,
+].filter(Boolean);
+
 app.use(cors({
-    origin: "http://localhost:3000",
+    origin: (origin, callback) => {
+        if (!origin || allowedOrigins.includes(origin)) {
+            return callback(null, true);
+        }
+
+        return callback(new Error("Not allowed by CORS"));
+    },
     credentials: true,
 }));
 
@@ -38,13 +49,66 @@ const client = new MongoClient(process.env.MONGODB_URI, {
 
 let booksCollection;
 let borrowsCollection;
+let dbPromise = null;
 
+async function connectDB() {
+    if (!dbPromise) {
+        dbPromise = (async () => {
+            await client.connect();
+
+            const db = client.db("BookNook");
+
+            booksCollection = db.collection("books");
+            borrowsCollection = db.collection("borrows");
+
+            await borrowsCollection.createIndex(
+                {
+                    bookId: 1,
+                    userEmail: 1,
+                },
+                {
+                    unique: true,
+                    partialFilterExpression: {
+                        status: "Borrowed",
+                    },
+                }
+            );
+
+            await client.db("admin").command({ ping: 1 });
+
+            console.log("MongoDB Connected Successfully!");
+
+        })().catch((error) => {
+            dbPromise = null;
+            throw error;
+        });
+    }
+
+    return dbPromise;
+}
+
+// Connect to MongoDB before handling API requests
+app.use(async (req, res, next) => {
+    try {
+        await connectDB();
+        next();
+    } catch (error) {
+        console.error("MongoDB Connection Error:", error);
+
+        res.status(500).send({
+            message: "Database connection failed.",
+        });
+    }
+});
 // ======================================
 // JWT VERIFICATION
 // ======================================
 
+const AUTH_BASE_URL =
+    process.env.BETTER_AUTH_URL || "http://localhost:3000";
+
 const JWKS = createRemoteJWKSet(
-    new URL("http://localhost:3000/api/auth/jwks")
+    new URL("/api/auth/jwks", AUTH_BASE_URL)
 );
 
 async function verifyToken(req, res, next) {
@@ -647,45 +711,18 @@ app.delete("/borrows/:id", verifyToken, async (req, res) => {
 // CONNECT DATABASE AND START SERVER
 // ======================================
 
-async function run() {
-    try {
-        await client.connect();
-
-        const db = client.db("BookNook");
-
-        booksCollection = db.collection("books");
-        borrowsCollection = db.collection("borrows");
-
-        // Prevent duplicate active borrows
-        // for the same user and book.
-
-        await borrowsCollection.createIndex(
-            {
-                bookId: 1,
-                userEmail: 1,
-            },
-            {
-                unique: true,
-                partialFilterExpression: {
-                    status: "Borrowed",
-                },
-            }
-        );
-
-        await client.db("admin").command({ ping: 1 });
-
-        console.log("MongoDB Connected Successfully!");
-        console.log("Books and Borrows collections are ready!");
-
-        app.listen(PORT, () => {
-            console.log(
-                `BookNook server running on port ${PORT}`
-            );
+if (require.main === module) {
+    connectDB()
+        .then(() => {
+            app.listen(PORT, () => {
+                console.log(
+                    `BookNook server running on port ${PORT}`
+                );
+            });
+        })
+        .catch((error) => {
+            console.error("MongoDB Connection Error:", error);
         });
-
-    } catch (error) {
-        console.error("MongoDB Connection Error:", error);
-    }
 }
 
-run();
+module.exports = app;
