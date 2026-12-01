@@ -6,7 +6,7 @@ const {
     ServerApiVersion,
     ObjectId,
 } = require("mongodb");
-const { createRemoteJWKSet, jwtVerify } = require("jose");
+
 
 require("dotenv").config();
 
@@ -105,11 +105,9 @@ app.use(async (req, res, next) => {
 // ======================================
 
 const AUTH_BASE_URL =
-    process.env.BETTER_AUTH_URL || "http://localhost:3000";
+  process.env.BETTER_AUTH_URL || "http://localhost:3000";
 
-const JWKS = createRemoteJWKSet(
-    new URL("/api/auth/jwks", AUTH_BASE_URL)
-);
+let JWKS;
 
 async function verifyToken(req, res, next) {
     try {
@@ -122,7 +120,14 @@ async function verifyToken(req, res, next) {
         }
 
         const token = authHeader.split(" ")[1];
+        
+        const { createRemoteJWKSet, jwtVerify } = await import("jose");
 
+if (!JWKS) {
+  JWKS = createRemoteJWKSet(
+    new URL("/api/auth/jwks", AUTH_BASE_URL)
+  );
+}
         const { payload } = await jwtVerify(token, JWKS);
 
         if (!payload.sub) {
